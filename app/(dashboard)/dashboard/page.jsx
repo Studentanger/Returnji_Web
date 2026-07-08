@@ -26,7 +26,16 @@ export default function DashboardPage() {
   const [loadingQrs, setLoadingQrs] = useState(true);
   const [openMenuId, setOpenMenuId] = useState(null);
 
-
+  const toggleLostStatus = async (qrId, currentStatus) => {
+    try {
+      const newStatus = currentStatus === 'lost' ? 'active' : 'lost';
+      await updateDoc(doc(db, 'qrcodes', qrId), { status: newStatus });
+      toast.success(newStatus === 'lost' ? 'Asset marked as lost' : 'Asset marked as active');
+    } catch (err) {
+      console.error(err);
+      toast.error('Failed to update status');
+    }
+  };
 
   const handleDeleteQR = async (qrId) => {
     if (!window.confirm('Are you sure you want to delete this asset? This will also cancel any pending orders for this tag.')) return;
@@ -98,26 +107,26 @@ export default function DashboardPage() {
         if (typeof dateObj === 'string' || typeof dateObj === 'number') return new Date(dateObj).getTime();
         return 0;
       };
-      
+
       const ms = getMs(order.createdAt);
       if (ms === 0) return;
-      
+
       const dateObj = new Date(ms);
       const dateStr = dateObj.toLocaleDateString('en-IN', { month: 'short', day: 'numeric' });
-      
+
       if (!dataMap[dateStr]) {
-        dataMap[dateStr] = { name: dateStr, Orders: 0, ms: dateObj.setHours(0,0,0,0) };
+        dataMap[dateStr] = { name: dateStr, Orders: 0, ms: dateObj.setHours(0, 0, 0, 0) };
       }
       dataMap[dateStr].Orders += 1;
     });
-    
+
     return Object.values(dataMap).sort((a, b) => a.ms - b.ms);
   };
-  
+
   const pendingOrdersCount = orders.filter(o => o.status === 'pending').length;
   const deliveredOrdersCount = orders.filter(o => o.status === 'delivered').length;
   const totalRevenue = orders.reduce((sum, order) => sum + (Number(order.amount) || 0), 0);
-  
+
   const orderGraphData = calculateOrderData();
 
 
@@ -189,7 +198,7 @@ export default function DashboardPage() {
                     <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f3f4f6" />
                     <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fontSize: 12, fill: '#6b7280' }} dy={10} />
                     <YAxis axisLine={false} tickLine={false} tick={{ fontSize: 12, fill: '#6b7280' }} />
-                    <Tooltip 
+                    <Tooltip
                       cursor={{ fill: '#f3f4f6' }}
                       contentStyle={{ borderRadius: '12px', border: 'none', boxShadow: '0 10px 15px -3px rgba(0, 0, 0, 0.1)' }}
                     />
@@ -307,66 +316,66 @@ export default function DashboardPage() {
       {userData?.role !== 'admin' && (
         <div className="grid grid-cols-1 xl:grid-cols-3 gap-8 items-start">
 
-        {/* Left Column: Recent Items & Coverage */}
-        <div className="xl:col-span-2 space-y-8">
+          {/* Left Column: Recent Items & Coverage */}
+          <div className="xl:col-span-2 space-y-8">
 
-          {/* Recent Item Tags */}
-          <div>
-            <div className="flex items-center mb-4">
-              <h2 className="text-xl font-bold text-gray-900">Your Assets</h2>
-            </div>
+            {/* Recent Item Tags */}
+            <div>
+              <div className="flex items-center mb-4">
+                <h2 className="text-xl font-bold text-gray-900">Your Assets</h2>
+              </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {/* Dynamic QRs mapping */}
-              {loadingQrs ? (
-                <div className="col-span-1 md:col-span-2 text-center text-sm text-gray-500 py-8">
-                  Loading tags...
-                </div>
-              ) : qrs.length === 0 ? (
-                <div className="col-span-1 md:col-span-2 flex flex-col items-center justify-center py-10 bg-gray-50/50 rounded-3xl border border-dashed border-gray-200">
-                  <Tag className="w-12 h-12 text-gray-300 mb-3" />
-                  <p className="text-gray-500 font-medium text-sm">No assets found</p>
-                </div>
-              ) : (
-                qrs.map(qr => (
-                  <div key={qr.id} className="bg-white rounded-3xl p-5 border border-gray-100 shadow-sm flex flex-col gap-3">
-                    <div className="flex items-start justify-between">
-                      <h3 className="font-bold text-gray-900 truncate pr-2 text-lg">{qr.itemName || 'Unnamed Asset'}</h3>
-                      {statusBadge(qr.status)}
-                    </div>
-                    <p className="text-[11px] text-gray-500 uppercase tracking-wider font-medium">{qr.category || 'Uncategorized'}</p>
-                    
-                    <div className="mt-2 pt-3 border-t border-gray-50">
-                      <label className="flex items-center cursor-pointer">
-                        <div className="relative">
-                          <input 
-                            type="checkbox" 
-                            className="sr-only" 
-                            checked={qr.status === 'lost'} 
-                            onChange={() => toggleLostStatus(qr.id, qr.status)} 
-                          />
-                          <div className={`block w-10 h-6 rounded-full transition-colors ${qr.status === 'lost' ? 'bg-red-500' : 'bg-gray-200'}`}></div>
-                          <div className={`dot absolute left-1 top-1 bg-white w-4 h-4 rounded-full transition-transform ${qr.status === 'lost' ? 'transform translate-x-4' : ''}`}></div>
-                        </div>
-                        <div className="ml-3 text-xs font-bold text-gray-500 uppercase tracking-wider">
-                          {qr.status === 'lost' ? 'Marked as Lost' : 'Mark as Lost'}
-                        </div>
-                      </label>
-                    </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {/* Dynamic QRs mapping */}
+                {loadingQrs ? (
+                  <div className="col-span-1 md:col-span-2 text-center text-sm text-gray-500 py-8">
+                    Loading tags...
                   </div>
-                ))
-              )}
+                ) : qrs.length === 0 ? (
+                  <div className="col-span-1 md:col-span-2 flex flex-col items-center justify-center py-10 bg-gray-50/50 rounded-3xl border border-dashed border-gray-200">
+                    <Tag className="w-12 h-12 text-gray-300 mb-3" />
+                    <p className="text-gray-500 font-medium text-sm">No assets found</p>
+                  </div>
+                ) : (
+                  qrs.map(qr => (
+                    <div key={qr.id} className="bg-white rounded-3xl p-5 border border-gray-100 shadow-sm flex flex-col gap-3">
+                      <div className="flex items-start justify-between">
+                        <h3 className="font-bold text-gray-900 truncate pr-2 text-lg">{qr.itemName || 'Unnamed Asset'}</h3>
+                        {statusBadge(qr.status)}
+                      </div>
+                      <p className="text-[11px] text-gray-500 uppercase tracking-wider font-medium">{qr.category || 'Uncategorized'}</p>
+
+                      <div className="mt-2 pt-3 border-t border-gray-50">
+                        <label className="flex items-center cursor-pointer">
+                          <div className="relative">
+                            <input
+                              type="checkbox"
+                              className="sr-only"
+                              checked={qr.status === 'lost'}
+                              onChange={() => toggleLostStatus(qr.id, qr.status)}
+                            />
+                            <div className={`block w-10 h-6 rounded-full transition-colors ${qr.status === 'lost' ? 'bg-red-500' : 'bg-gray-200'}`}></div>
+                            <div className={`dot absolute left-1 top-1 bg-white w-4 h-4 rounded-full transition-transform ${qr.status === 'lost' ? 'transform translate-x-4' : ''}`}></div>
+                          </div>
+                          <div className="ml-3 text-xs font-bold text-gray-500 uppercase tracking-wider">
+                            {qr.status === 'lost' ? 'Marked as Lost' : 'Mark as Lost'}
+                          </div>
+                        </label>
+                      </div>
+                    </div>
+                  ))
+                )}
 
 
+              </div>
             </div>
+
+
+
           </div>
 
-
-
-        </div>
-
-        {/* Right Column: Security Boost */}
-        {/* <div className="xl:col-span-1">
+          {/* Right Column: Security Boost */}
+          {/* <div className="xl:col-span-1">
           <div className="bg-[#0f3b9c] rounded-[2rem] p-8 text-white sticky top-24 shadow-xl shadow-blue-900/20">
             <div className="w-12 h-12 border-2 border-white/20 rounded-2xl flex flex-col items-center justify-center mb-6 bg-white/10">
               <Lock className="w-6 h-6 text-white" />

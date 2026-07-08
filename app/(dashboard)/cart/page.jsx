@@ -116,7 +116,7 @@ export default function CartPage() {
             
             <div className="bg-gray-50 rounded-2xl p-4 mb-6 border border-gray-100/50">
               <p className="text-[11px] text-gray-500 leading-normal text-center">
-                🚚 <span className="font-bold text-gray-700">Shipping Policy</span>: Free shipping on orders of <span className="font-bold text-[#3b5034]">₹150</span> and above. Under ₹150, shipping is <span className="font-bold text-gray-700">₹80</span>.
+                🚚 <span className="font-bold text-gray-700">Shipping Policy</span>: Free shipping for Parul University students! For others, free shipping on orders of <span className="font-bold text-[#3b5034]">₹150</span> and above (otherwise <span className="font-bold text-gray-700">₹80</span>).
               </p>
             </div>
 
@@ -154,7 +154,7 @@ export default function CartPage() {
               onClick={() => router.push('/checkout')}
               className="w-full bg-[#3b5034] text-white py-4 rounded-2xl font-bold shadow-lg shadow-blue-900/20 hover:shadow-xl hover:scale-[1.02] transition-all active:scale-95 flex items-center justify-center gap-3 mb-6"
             >
-              <CreditCard className="w-5 h-5" /> Checkout Now
+              <CreditCard className="w-5 h-5" /> Pre-Order Now
             </button>
 
             <div className="flex items-center justify-center gap-2 text-[11px] text-gray-400 font-bold uppercase tracking-widest">

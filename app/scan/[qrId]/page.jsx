@@ -93,13 +93,8 @@ export default function ScanPage() {
             router.push(`/generate?qrId=${qrId}`);
             return;
           }
-          if (data.status !== 'active') {
-            setError('This tag is currently inactive.');
-            setLoading(false);
-          } else {
-            setQrData(data);
-            setLoading(false);
-          }
+          setQrData(data);
+          setLoading(false);
         } else {
           setError('Invalid tag QR code.');
           setLoading(false);
@@ -115,7 +110,7 @@ export default function ScanPage() {
   }, [qrId, router]);
 
   useEffect(() => {
-    if (!qrData || locationCaptured || user?.uid === qrData.ownerId) return;
+    if (!qrData || locationCaptured || user?.uid === qrData.ownerId || qrData.status === 'active') return;
 
     const captureLocationAndNotify = async (position) => {
       const { latitude, longitude } = position.coords;
@@ -286,15 +281,23 @@ export default function ScanPage() {
 
           <div className="inline-flex items-center gap-1.5 px-3 py-1 bg-emerald-50 text-emerald-700 rounded-full text-[10px] font-bold uppercase tracking-wider mb-3">
             <div className="w-1.5 h-1.5 bg-emerald-500 rounded-full animate-ping" />
-            Active Claim
+            {qrData?.status === 'active' ? 'Item Secured' : 'Active Claim'}
           </div>
 
           <h1 className="text-3xl font-bold text-gray-900 mb-2">{qrData?.itemName || 'Unknown Asset'}</h1>
           <p className="text-sm font-medium text-gray-500 max-w-[260px] mx-auto leading-relaxed">
             {user?.uid === qrData?.ownerId ? (
-              <>This is your item. If it's lost, check the last known location below.</>
+              qrData?.status === 'active' ? (
+                <>This is your item and it is currently marked as active.</>
+              ) : (
+                <>This is your item. If it's lost, check the last known location below.</>
+              )
             ) : (
-              <>You just scanned a lost item. The owner has been notified of its general location.</>
+              qrData?.status === 'active' ? (
+                <>This item is safely with its owner. Thank you for your concern!</>
+              ) : (
+                <>You just scanned a lost item. The owner has been notified of its general location.</>
+              )
             )}
           </p>
 
@@ -319,6 +322,7 @@ export default function ScanPage() {
           )}
         </div>
 
+        {qrData?.status === 'lost' && (
         <div className="p-8 space-y-6 bg-gray-50/50">
 
           {/* Details Box */}
@@ -446,6 +450,7 @@ export default function ScanPage() {
             </div>
           </div>
         </div>
+        )}
 
       </div>
 

@@ -183,7 +183,7 @@ export default function ShopPage() {
                            onClick={() => initiateOrder(product)}
                            className="flex-1 bg-[#3b5034] hover:bg-blue-800 text-white py-3 rounded-xl font-bold text-sm shadow-md active:scale-95 transition-all"
                         >
-                           Buy Now
+                           Pre-Order
                         </button>
                         <button
                            onClick={() => addToCart(product)}

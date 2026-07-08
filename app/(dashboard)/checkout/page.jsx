@@ -29,6 +29,7 @@ export default function CheckoutPage() {
   const [singleProductQty, setSingleProductQty] = useState(1);
   const [isParulStudent, setIsParulStudent] = useState(true);
   const [selectedDropzone, setSelectedDropzone] = useState('');
+  const [customDropzone, setCustomDropzone] = useState('');
 
   const dropzones = [
     { id: 'dz1', name: 'Tasty Vadapav, Old Food Court' },
@@ -36,12 +37,17 @@ export default function CheckoutPage() {
     { id: 'dz3', name: 'Mr. Puff, PIT' },
     { id: 'dz4', name: 'Mogal Mug Pulav, PIT' },
     { id: 'dz5', name: 'Sawariyaa Chaat Corner, PIT' },
-
+    { id: 'other', name: 'Other (Specify below)' },
   ];
 
   // For single product checkout
   const productId = searchParams.get('productId');
   const selectedProduct = productId ? products.find(p => p.id === productId) : null;
+
+  const currentTotal = selectedProduct ? selectedProduct.price * singleProductQty : cartTotal;
+  const shipping = (currentTotal >= 150 || isParulStudent) ? 0 : 80;
+  const finalTotal = currentTotal + shipping;
+  const items = selectedProduct ? [selectedProduct] : cart;
 
   const handlePlaceOrder = async (e) => {
     e.preventDefault();
@@ -53,43 +59,41 @@ export default function CheckoutPage() {
       return;
     }
 
-    if (!selectedDropzone) {
-      toast.error('Please select a dropzone to collect your order.');
+    const finalDropzone = selectedDropzone === 'other' ? customDropzone : selectedDropzone;
+    if (!finalDropzone) {
+      toast.error('Please select or enter a dropzone to collect your order.');
       return;
     }
 
     setOrdering(true);
     try {
-      if (selectedProduct) {
-        // Single Item Checkout
-        for (let i = 0; i < singleProductQty; i++) {
-          await addDoc(collection(db, 'orders'), {
-            orderId: `${Date.now()}-${selectedProduct.id}-${i}`,
-            userId: user.uid,
-            productType: selectedProduct.id,
-            qrId: 'unlinked',
-            status: 'pending',
-            amount: selectedProduct.price,
-            dropzone: selectedDropzone,
-            createdAt: serverTimestamp(),
-          });
-        }
-      } else {
-        // Cart Checkout
-        for (const item of cart) {
-          for (let i = 0; i < item.quantity; i++) {
-            await addDoc(collection(db, 'orders'), {
-              orderId: `${Date.now()}-${item.id}-${i}`,
-              userId: user.uid,
-              productType: item.id,
-              qrId: 'unlinked',
-              status: 'pending',
-              amount: item.price, // Amount per unit
-              dropzone: selectedDropzone,
-              createdAt: serverTimestamp(),
-            });
-          }
-        }
+      const numericOrderId = Date.now().toString().slice(-8) + Math.floor(1000 + Math.random() * 9000).toString();
+      
+      const orderItems = selectedProduct 
+        ? [{
+            id: selectedProduct.id,
+            name: selectedProduct.name,
+            price: selectedProduct.price,
+            quantity: singleProductQty
+          }]
+        : cart.map(item => ({
+            id: item.id,
+            name: item.name,
+            price: item.price,
+            quantity: item.quantity
+          }));
+
+      await addDoc(collection(db, 'orders'), {
+        orderId: numericOrderId,
+        userId: user.uid,
+        items: orderItems,
+        status: 'pending',
+        amount: finalTotal,
+        dropzone: finalDropzone,
+        createdAt: serverTimestamp(),
+      });
+
+      if (!selectedProduct) {
         clearCart();
       }
 
@@ -102,11 +106,6 @@ export default function CheckoutPage() {
       setOrdering(false);
     }
   };
-
-  const currentTotal = selectedProduct ? selectedProduct.price * singleProductQty : cartTotal;
-  const shipping = currentTotal >= 150 ? 0 : 80;
-  const finalTotal = currentTotal + shipping;
-  const items = selectedProduct ? [selectedProduct] : cart;
 
   useEffect(() => {
     if (items.length === 0) {
@@ -214,6 +213,15 @@ export default function CheckoutPage() {
                       <option key={dz.id} value={dz.id}>{dz.name}</option>
                     ))}
                   </select>
+                  {selectedDropzone === 'other' && (
+                    <input
+                      type="text"
+                      value={customDropzone}
+                      onChange={(e) => setCustomDropzone(e.target.value)}
+                      placeholder="Enter custom drop zone details"
+                      className="w-full px-4 py-3 mt-3 rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-[#3b5034] focus:border-transparent transition-all bg-white"
+                    />
+                  )}
                 </div>
                 <div className="bg-green-50 p-4 rounded-xl border border-green-100">
                   <p className="text-xs text-green-800 font-medium">
@@ -256,7 +264,7 @@ export default function CheckoutPage() {
 
             <div className="bg-gray-50 rounded-2xl p-4 mb-6 border border-gray-100/50">
               <p className="text-[11px] text-gray-500 leading-normal text-center">
-                🚚 <span className="font-bold text-gray-700">Shipping Policy</span>: Free shipping on orders of <span className="font-bold text-[#3b5034]">₹150</span> and above. Under ₹150, shipping is <span className="font-bold text-gray-700">₹80</span>.
+                🚚 <span className="font-bold text-gray-700">Shipping Policy</span>: Free shipping for Parul University students! For others, free shipping on orders of <span className="font-bold text-[#3b5034]">₹150</span> and above (otherwise <span className="font-bold text-gray-700">₹80</span>).
               </p>
             </div>
 
@@ -288,7 +296,7 @@ export default function CheckoutPage() {
                 'Processing...'
               ) : (
                 <>
-                  <CreditCard className="w-5 h-5" /> Pay & Secure Now
+                  <Package className="w-5 h-5" /> Pre-Order Now
                 </>
               )}
             </button>
