@@ -86,7 +86,7 @@ export default function ChatsPage() {
         }
         setHasSelectedInitial(true);
       }
-    });
+    }, err => console.error('Chats list snapshot error:', err));
 
     return () => unsub();
   }, [user, hasSelectedInitial]);
@@ -116,7 +116,7 @@ export default function ChatsPage() {
       msgs.sort((a, b) => (a.timestamp?.toMillis() || 0) - (b.timestamp?.toMillis() || 0));
       setMessages(msgs);
       setTimeout(() => bottomRef.current?.scrollIntoView({ behavior: 'smooth' }), 100);
-    });
+    }, err => console.error('Chat messages snapshot error:', err));
     return () => unsub();
   }, [activeChat, user]);
 

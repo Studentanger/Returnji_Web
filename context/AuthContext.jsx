@@ -69,24 +69,36 @@ export function AuthProvider({ children }) {
   };
 
   const login = async (email, password, rememberMe = false) => {
-    // 1. Set Persistence
-    await setPersistence(auth, rememberMe ? browserLocalPersistence : browserSessionPersistence);
-
-    if (email === 'admin@ghostqr.in' && password === 'ghost@atharvarishita.1289') {
-      const mockAdmin = { uid: 'admin-hardcoded-123', name: 'Super Admin', email, role: 'admin' };
-      setUser(mockAdmin);
-      setUserData(mockAdmin);
-      if (typeof window !== 'undefined') {
-        localStorage.setItem('ghostqr_admin', JSON.stringify(mockAdmin));
+    try {
+      // 1. Set Persistence safely
+      try {
+        await setPersistence(auth, rememberMe ? browserLocalPersistence : browserSessionPersistence);
+      } catch (pErr) {
+        console.warn('Could not set persistence:', pErr);
       }
-      return mockAdmin;
-    }
 
-    const cred = await signInWithEmailAndPassword(auth, email, password);
-    const docSnap = await getDoc(doc(db, 'users', cred.user.uid));
-    const data = docSnap.exists() ? docSnap.data() : null;
-    if (data) setUserData(data);
-    return data;
+      if (email === 'admin@ghostqr.in' && password === 'ghost@atharvarishita.1289') {
+        const mockAdmin = { uid: 'admin-hardcoded-123', name: 'Super Admin', email, role: 'admin' };
+        setUser(mockAdmin);
+        setUserData(mockAdmin);
+        if (typeof window !== 'undefined') {
+          localStorage.setItem('ghostqr_admin', JSON.stringify(mockAdmin));
+        }
+        return mockAdmin;
+      }
+
+      const cred = await signInWithEmailAndPassword(auth, email, password);
+      const docSnap = await getDoc(doc(db, 'users', cred.user.uid));
+      const data = docSnap.exists() ? docSnap.data() : null;
+      if (data) setUserData(data);
+      return data;
+    } catch (err) {
+      console.error('Firebase Email Auth error:', err);
+      if (err.code === 'auth/internal-error') {
+        throw new Error('Firebase Auth internal error. Please check your Firebase configuration and restart your dev server.');
+      }
+      throw err;
+    }
   };
 
   const logout = async () => {
@@ -99,33 +111,44 @@ export function AuthProvider({ children }) {
   };
 
   const loginWithGoogle = async () => {
-    const provider = new GoogleAuthProvider();
-    const cred = await signInWithPopup(auth, provider);
-    const userRef = doc(db, 'users', cred.user.uid);
-    const docSnap = await getDoc(userRef);
-    
-    let currentuserData = null;
-    if (docSnap.exists()) {
-      currentuserData = docSnap.data();
-      if (cred.user.photoURL && currentuserData.photoURL !== cred.user.photoURL) {
-        await setDoc(userRef, { photoURL: cred.user.photoURL }, { merge: true });
-        currentuserData.photoURL = cred.user.photoURL;
+    try {
+      const provider = new GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: 'select_account' });
+      const cred = await signInWithPopup(auth, provider);
+      const userRef = doc(db, 'users', cred.user.uid);
+      const docSnap = await getDoc(userRef);
+      
+      let currentuserData = null;
+      if (docSnap.exists()) {
+        currentuserData = docSnap.data();
+        if (cred.user.photoURL && currentuserData.photoURL !== cred.user.photoURL) {
+          await setDoc(userRef, { photoURL: cred.user.photoURL }, { merge: true });
+          currentuserData.photoURL = cred.user.photoURL;
+        }
+      } else {
+        currentuserData = {
+          uid: cred.user.uid,
+          name: cred.user.displayName || 'Google User',
+          email: cred.user.email,
+          phone: cred.user.phoneNumber || '',
+          photoURL: cred.user.photoURL || '',
+          ghostCoins: 0,
+          role: 'user',
+          createdAt: serverTimestamp(),
+        };
+        await setDoc(userRef, currentuserData);
       }
-    } else {
-      currentuserData = {
-        uid: cred.user.uid,
-        name: cred.user.displayName || 'Google User',
-        email: cred.user.email,
-        phone: cred.user.phoneNumber || '',
-        photoURL: cred.user.photoURL || '',
-        ghostCoins: 0,
-        role: 'user',
-        createdAt: serverTimestamp(),
-      };
-      await setDoc(userRef, currentuserData);
+      setUserData(currentuserData);
+      return currentuserData;
+    } catch (err) {
+      console.error('Firebase Google Auth error:', err);
+      if (err.code === 'auth/internal-error') {
+        throw new Error('Firebase Auth internal error. Please ensure Google Sign-In is enabled in Firebase Console and restart your dev server.');
+      } else if (err.code === 'auth/popup-closed-by-user') {
+        throw new Error('Sign-in popup was closed before completing authentication.');
+      }
+      throw err;
     }
-    setUserData(currentuserData);
-    return currentuserData;
   };
 
   return (

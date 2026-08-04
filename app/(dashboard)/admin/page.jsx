@@ -1,14 +1,14 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { collection, onSnapshot, orderBy, query, updateDoc, doc, addDoc, serverTimestamp, deleteDoc } from 'firebase/firestore';
+import { collection, onSnapshot, orderBy, query, updateDoc, doc, addDoc, serverTimestamp, deleteDoc, writeBatch } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 import { useAuth } from '@/context/AuthContext';
 import { useRouter } from 'next/navigation';
 import {
   Shield, Users, QrCode, ShoppingBag, AlertTriangle,
   CheckCircle, Clock, RefreshCw, Download, MapPin, Plus, Trash2, Search, FileText,
-  PackageCheck, Key, ShieldCheck
+  PackageCheck, Key, ShieldCheck, Eye, X
 } from 'lucide-react';
 import clsx from 'clsx';
 import toast from 'react-hot-toast';
@@ -47,14 +47,252 @@ export default function AdminPage() {
   const [submittingDz, setSubmittingDz] = useState(false);
   const [fetchingCoords, setFetchingCoords] = useState(false);
 
+  // QR Selection & Deletion State
+  const [selectedQrIds, setSelectedQrIds] = useState([]);
+  const [deletingQrs, setDeletingQrs] = useState(false);
+
+  // Preview Modal State
+  const [previewModal, setPreviewModal] = useState(null);
+  const [generatingPreview, setGeneratingPreview] = useState(false);
+
   // QR Generation State
   const [generateModalOpen, setGenerateModalOpen] = useState(false);
-  const [generateType, setGenerateType] = useState('sticker'); // 'sticker' or 'keychain'
-  const [generateFrom, setGenerateFrom] = useState('');
-  const [generateTo, setGenerateTo] = useState('');
+  const [generateType, setGenerateType] = useState('sticker'); // 'sticker', 'keychain', 'small_sticker'
+  const [generateQuantity, setGenerateQuantity] = useState('10');
   const [generatingQrs, setGeneratingQrs] = useState(false);
   const [generatingZip, setGeneratingZip] = useState(false);
   const [batchIndex, setBatchIndex] = useState(0);
+
+  const loadTemplateImage = (isSmall) => {
+    const sources = isSmall
+      ? ['/small_sticker_new.png', '/small_sticker.png', '/small_sticker1.png', '/small_sticker (8).png', '/small_stickerh.png', '/small_sticker2.png', '/Returnji_new.png', '/template.png']
+      : ['/Returnji_new.png', '/template.png', '/sticker_new.png'];
+
+    return new Promise((resolve, reject) => {
+      let index = 0;
+      const tryNext = () => {
+        if (index >= sources.length) {
+          return reject(new Error('Template image not found in public folder'));
+        }
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.onload = () => resolve(img);
+        img.onerror = () => {
+          index++;
+          tryNext();
+        };
+        img.src = sources[index];
+      };
+      tryNext();
+    });
+  };
+
+  const handleDeleteQr = async (qrId) => {
+    if (!window.confirm(`Are you sure you want to delete QR code "${qrId}"? This action cannot be undone.`)) return;
+    setDeletingQrs(true);
+    try {
+      await deleteDoc(doc(db, 'qrcodes', qrId));
+      setSelectedQrIds(prev => prev.filter(id => id !== qrId));
+      toast.success(`Deleted QR code ${qrId}`);
+    } catch (err) {
+      console.error(err);
+      toast.error('Failed to delete QR code');
+    } finally {
+      setDeletingQrs(false);
+    }
+  };
+
+  const handleDeleteSelectedQrs = async (currentFilteredQrs) => {
+    const toDelete = selectedQrIds.filter(id => currentFilteredQrs.some(q => q.id === id));
+    if (toDelete.length === 0) return toast.error('No QR codes selected');
+    if (!window.confirm(`Are you sure you want to delete ${toDelete.length} selected QR code(s)? This action cannot be undone.`)) return;
+
+    setDeletingQrs(true);
+    try {
+      const batch = writeBatch(db);
+      toDelete.forEach(id => {
+        batch.delete(doc(db, 'qrcodes', id));
+      });
+      await batch.commit();
+      setSelectedQrIds(prev => prev.filter(id => !toDelete.includes(id)));
+      toast.success(`Deleted ${toDelete.length} QR code(s) successfully`);
+    } catch (err) {
+      console.error(err);
+      toast.error('Failed to delete selected QR codes');
+    } finally {
+      setDeletingQrs(false);
+    }
+  };
+
+  const previewSingleTag = async (qr) => {
+    setGeneratingPreview(true);
+    try {
+      const svg = document.getElementById(`qr-svg-${qr.id}`);
+      if (!svg) return toast.error('QR code element not ready');
+
+      const svgData = new window.XMLSerializer().serializeToString(svg);
+      const svgMarkup = svgData.includes('xmlns="http://www.w3.org/2000/svg"')
+        ? svgData
+        : svgData.replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"');
+
+      const qrBlob = new Blob([svgMarkup], { type: 'image/svg+xml;charset=utf-8' });
+      const qrUrl = URL.createObjectURL(qrBlob);
+
+      const isSmall = qr.type === 'small_sticker' || qr.id.startsWith('cs');
+      const img = await loadTemplateImage(isSmall);
+
+      const canvas = document.createElement('canvas');
+      canvas.width = img.width;
+      canvas.height = img.height;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(img, 0, 0);
+
+      const qrImg = new Image();
+      await new Promise((resolve) => {
+        qrImg.onload = resolve;
+        qrImg.src = qrUrl;
+      });
+
+      const dpi = isSmall ? canvas.width / 1.0 : canvas.width / 2.0;
+      let qrSizeW, qrSizeH, x, y;
+      if (isSmall) {
+        qrSizeW = 0.59 * dpi;
+        qrSizeH = 0.59 * dpi;
+        x = 0.21 * dpi;
+        y = 0.24 * dpi;
+      } else {
+        qrSizeW = 0.8 * dpi;
+        qrSizeH = 0.8 * dpi;
+        x = 0.78 * dpi;
+        y = 0.64 * dpi;
+      }
+
+      ctx.save();
+      ctx.translate(x + qrSizeW / 2, y + qrSizeH / 2);
+      ctx.drawImage(qrImg, -qrSizeW / 2, -qrSizeH / 2, qrSizeW, qrSizeH);
+      ctx.restore();
+
+      URL.revokeObjectURL(qrUrl);
+      const imageUrl = canvas.toDataURL('image/png');
+      setPreviewModal({
+        isOpen: true,
+        title: `Single Tag Preview: ${qr.id}`,
+        subtitle: `${isSmall ? 'Small Sticker (1.0" x 1.0")' : 'Standard Tag (2.0" x 2.0")'}`,
+        imageUrl,
+        onDownload: () => downloadTag(qr)
+      });
+    } catch (err) {
+      console.error(err);
+      toast.error('Failed to generate tag preview');
+    } finally {
+      setGeneratingPreview(false);
+    }
+  };
+
+  const previewBatchPrint = async (currentFilteredQrs, tabName) => {
+    if (currentFilteredQrs.length === 0) return toast.error('No tags to preview');
+    setGeneratingPreview(true);
+    try {
+      const isSmall = tabName === 'qr_small_stickers';
+      const templateImg = await loadTemplateImage(isSmall);
+
+      // Create 12x18 inch high-res canvas (1200x1800 px)
+      const sheetCanvas = document.createElement('canvas');
+      sheetCanvas.width = 1200;
+      sheetCanvas.height = 1800;
+      const sheetCtx = sheetCanvas.getContext('2d');
+
+      sheetCtx.fillStyle = '#f1ece1';
+      sheetCtx.fillRect(0, 0, 1200, 1800);
+
+      const stickersPerPage = isSmall ? 150 : 40;
+      const cols = isSmall ? 10 : 5;
+      const rows = isSmall ? 15 : 8;
+      const stickerWidth = isSmall ? 1.0 : 2.0;
+      const stickerHeight = isSmall ? 1.0 : 2.0;
+      const gapX = 0.125;
+      const gapY = 0.125;
+
+      const gridWidth = cols * stickerWidth + (cols - 1) * gapX;
+      const gridHeight = rows * stickerHeight + (rows - 1) * gapY;
+      const marginX = (12 - gridWidth) / 2;
+      const marginY = (18 - gridHeight) / 2;
+      const pxPerInch = 100;
+
+      const batchQrs = currentFilteredQrs.slice(0, stickersPerPage);
+
+      for (let i = 0; i < batchQrs.length; i++) {
+        const qr = batchQrs[i];
+        const col = i % cols;
+        const row = Math.floor(i / cols);
+
+        const posX = (marginX + col * (stickerWidth + gapX)) * pxPerInch;
+        const posY = (marginY + row * (stickerHeight + gapY)) * pxPerInch;
+        const w = stickerWidth * pxPerInch;
+        const h = stickerHeight * pxPerInch;
+
+        // Render single sticker tag onto mini canvas
+        const tagCanvas = document.createElement('canvas');
+        tagCanvas.width = templateImg.width;
+        tagCanvas.height = templateImg.height;
+        const tagCtx = tagCanvas.getContext('2d');
+        tagCtx.drawImage(templateImg, 0, 0);
+
+        const svg = document.getElementById(`qr-svg-${qr.id}`);
+        if (svg) {
+          const svgData = new window.XMLSerializer().serializeToString(svg);
+          const svgMarkup = svgData.includes('xmlns="http://www.w3.org/2000/svg"') ? svgData : svgData.replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"');
+          const qrBlob = new Blob([svgMarkup], { type: 'image/svg+xml;charset=utf-8' });
+          const qrUrl = URL.createObjectURL(qrBlob);
+          const qrImg = new Image();
+          await new Promise((res) => {
+            qrImg.onload = res;
+            qrImg.onerror = res;
+            qrImg.src = qrUrl;
+          });
+
+          const dpi = isSmall ? tagCanvas.width / 1.0 : tagCanvas.width / 2.0;
+          let qrSizeW, qrSizeH, x, y;
+          if (isSmall) {
+            qrSizeW = 0.59 * dpi;
+            qrSizeH = 0.59 * dpi;
+            x = 0.21 * dpi;
+            y = 0.24 * dpi;
+          } else {
+            qrSizeW = 0.8 * dpi;
+            qrSizeH = 0.8 * dpi;
+            x = 0.78 * dpi;
+            y = 0.64 * dpi;
+          }
+
+          tagCtx.save();
+          tagCtx.translate(x + qrSizeW / 2, y + qrSizeH / 2);
+          tagCtx.drawImage(qrImg, -qrSizeW / 2, -qrSizeH / 2, qrSizeW, qrSizeH);
+          tagCtx.restore();
+          URL.revokeObjectURL(qrUrl);
+        }
+
+        sheetCtx.drawImage(tagCanvas, posX, posY, w, h);
+        sheetCtx.strokeStyle = '#cbd5e1';
+        sheetCtx.lineWidth = 1;
+        sheetCtx.strokeRect(posX, posY, w, h);
+      }
+
+      const imageUrl = sheetCanvas.toDataURL('image/png');
+      setPreviewModal({
+        isOpen: true,
+        title: `Batch Print Sheet Preview (12" x 18")`,
+        subtitle: `Showing Batch Page 1 (${batchQrs.length} items, ${isSmall ? '12x16 grid' : '5x8 grid'})`,
+        imageUrl,
+        onDownload: () => downloadBatchPrint(batchQrs, tabName)
+      });
+    } catch (err) {
+      console.error(err);
+      toast.error('Failed to generate batch print preview');
+    } finally {
+      setGeneratingPreview(false);
+    }
+  };
 
   useEffect(() => {
     if (!userData) return;
@@ -63,21 +301,31 @@ export default function AdminPage() {
       return;
     }
 
-    const unsubUsers = onSnapshot(query(collection(db, 'users'), orderBy('createdAt', 'desc')), snap => {
-      setUsers(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-      setLoading(false);
-    });
+    const unsubUsers = onSnapshot(
+      query(collection(db, 'users'), orderBy('createdAt', 'desc')),
+      snap => {
+        setUsers(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+        setLoading(false);
+      },
+      err => {
+        console.error('Admin users snapshot error:', err);
+        setLoading(false);
+      }
+    );
     const unsubQrs = onSnapshot(
       query(collection(db, 'qrcodes'), orderBy('createdAt', 'desc')),
-      snap => setQrs(snap.docs.map(d => ({ id: d.id, ...d.data() })))
+      snap => setQrs(snap.docs.map(d => ({ id: d.id, ...d.data() }))),
+      err => console.error('Admin qrcodes snapshot error:', err)
     );
     const unsubOrders = onSnapshot(
       query(collection(db, 'orders'), orderBy('createdAt', 'desc')),
-      snap => setOrders(snap.docs.map(d => ({ id: d.id, ...d.data() })))
+      snap => setOrders(snap.docs.map(d => ({ id: d.id, ...d.data() }))),
+      err => console.error('Admin orders snapshot error:', err)
     );
     const unsubDropzones = onSnapshot(
       query(collection(db, 'dropzones')),
-      snap => setDropzones(snap.docs.map(d => ({ id: d.id, ...d.data() })))
+      snap => setDropzones(snap.docs.map(d => ({ id: d.id, ...d.data() }))),
+      err => console.error('Admin dropzones snapshot error:', err)
     );
     const unsubSubmissions = onSnapshot(
       query(collection(db, 'dropSubmissions')),
@@ -86,7 +334,8 @@ export default function AdminPage() {
         // Client-side sort to support both old and new field names efficiently
         docs.sort((a, b) => (b.createdAt?.toMillis() || b.timestamp?.toMillis() || 0) - (a.createdAt?.toMillis() || a.timestamp?.toMillis() || 0));
         setSubmissions(docs);
-      }
+      },
+      err => console.error('Admin dropSubmissions snapshot error:', err)
     );
 
     return () => {
@@ -325,59 +574,55 @@ export default function AdminPage() {
     const ctx = canvas.getContext('2d');
 
     const isSmall = qr.type === 'small_sticker' || qr.id.startsWith('cs');
-    const img = new Image();
-    img.crossOrigin = "anonymous";
-    img.src = isSmall ? '/small_sticker.png' : '/Returnji_new.png';
+    let img;
+    try {
+      img = await loadTemplateImage(isSmall);
+    } catch (e) {
+      return toast.error('Template image not found');
+    }
 
-    img.onload = () => {
-      canvas.width = img.width;
-      canvas.height = img.height;
+    canvas.width = img.width;
+    canvas.height = img.height;
 
-      ctx.drawImage(img, 0, 0);
+    ctx.drawImage(img, 0, 0);
 
-      const qrImg = new Image();
-      qrImg.onload = () => {
-        // The Returnji_new.png design is exactly 2 inches wide, small_sticker is 1 inch
-        const dpi = isSmall ? canvas.width / 1.0 : canvas.width / 2.0;
-        
-        let qrSize, x, y;
-        if (isSmall) {
-          qrSize = 0.59 * dpi;
-          x = 0.21 * dpi;
-          y = 0.27 * dpi;
-        } else {
-          qrSize = 0.8 * dpi;
-          x = 0.78 * dpi;
-          y = 0.64 * dpi;
-        }
+    const qrImg = new Image();
+    qrImg.onload = () => {
+      // Returnji_new.png design is 2.0 in wide; small_sticker is 0.8 in wide
+      const dpi = isSmall ? canvas.width / 1.0 : canvas.width / 2.0;
 
-        const rotateRad = 0; // Rotate 0 as requested
+      let qrSizeW, qrSizeH, x, y;
+      if (isSmall) {
+        qrSizeW = 0.59 * dpi;
+        qrSizeH = 0.59 * dpi;
+        x = 0.21 * dpi;
+        y = 0.24 * dpi;
+      } else {
+        qrSizeW = 0.8 * dpi;
+        qrSizeH = 0.8 * dpi;
+        x = 0.78 * dpi;
+        y = 0.64 * dpi;
+      }
 
-        ctx.save();
-        ctx.translate(x + qrSize / 2, y + qrSize / 2);
-        ctx.rotate(rotateRad);
+      const rotateRad = 0; // Rotate 0 as requested
 
-        // Draw white background if needed (optional since the template background is off-white)
-        // ctx.fillStyle = "#ede8de";
-        // ctx.fillRect(-qrSize / 2, -qrSize / 2, qrSize, qrSize);
+      ctx.save();
+      ctx.translate(x + qrSizeW / 2, y + qrSizeH / 2);
+      ctx.rotate(rotateRad);
 
-        ctx.drawImage(qrImg, -qrSize / 2, -qrSize / 2, qrSize, qrSize);
-        ctx.restore();
+      ctx.drawImage(qrImg, -qrSizeW / 2, -qrSizeH / 2, qrSizeW, qrSizeH);
+      ctx.restore();
 
-        // Removed owner name text as per new template
+      const finalUrl = canvas.toDataURL('image/png');
+      const link = document.createElement('a');
+      link.href = finalUrl;
+      const typeStr = qr.type || (qr.id.startsWith('st') ? 'sticker' : qr.id.startsWith('cs') ? 'small_sticker' : 'keychain');
+      link.download = `Returnji-${typeStr}-${qr.id}.png`;
+      link.click();
 
-        const finalUrl = canvas.toDataURL('image/png');
-        const link = document.createElement('a');
-        link.href = finalUrl;
-        const typeStr = qr.type || (qr.id.startsWith('st') ? 'sticker' : qr.id.startsWith('cs') ? 'small_sticker' : 'keychain');
-        link.download = `Returnji-${typeStr}-${qr.id}.png`;
-        link.click();
-
-        URL.revokeObjectURL(qrUrl);
-      };
-      qrImg.src = qrUrl;
+      URL.revokeObjectURL(qrUrl);
     };
-    img.onerror = () => toast.error('Please save template.png or Returnji_new.png to the public folder first!');
+    qrImg.src = qrUrl;
   };
 
   const downloadAllTagsAsZip = async (currentFilteredQrs, tabName) => {
@@ -390,14 +635,7 @@ export default function AdminPage() {
       const zip = new JSZip();
 
       const isSmall = tabName === 'qr_small_stickers';
-      const img = new Image();
-      img.crossOrigin = "anonymous";
-      img.src = isSmall ? '/small_sticker.png' : '/Returnji_new.png';
-
-      await new Promise((resolve, reject) => {
-        img.onload = resolve;
-        img.onerror = () => reject(new Error('Template image not found'));
-      });
+      const img = await loadTemplateImage(isSmall);
 
       for (const qr of currentFilteredQrs) {
         const svg = document.getElementById(`qr-svg-${qr.id}`);
@@ -423,21 +661,23 @@ export default function AdminPage() {
         await new Promise((resolve) => {
           qrImg.onload = () => {
             const dpi = isSmall ? canvas.width / 1.0 : canvas.width / 2.0;
-            
-            let qrSize, x, y;
+
+            let qrSizeW, qrSizeH, x, y;
             if (isSmall) {
-              qrSize = 0.59 * dpi;
+              qrSizeW = 0.59 * dpi;
+              qrSizeH = 0.59 * dpi;
               x = 0.21 * dpi;
-              y = 0.27 * dpi;
+              y = 0.24 * dpi;
             } else {
-              qrSize = 0.8 * dpi;
+              qrSizeW = 0.8 * dpi;
+              qrSizeH = 0.8 * dpi;
               x = 0.78 * dpi;
               y = 0.64 * dpi;
             }
 
             ctx.save();
-            ctx.translate(x + qrSize / 2, y + qrSize / 2);
-            ctx.drawImage(qrImg, -qrSize / 2, -qrSize / 2, qrSize, qrSize);
+            ctx.translate(x + qrSizeW / 2, y + qrSizeH / 2);
+            ctx.drawImage(qrImg, -qrSizeW / 2, -qrSizeH / 2, qrSizeW, qrSizeH);
             ctx.restore();
 
             const finalUrl = canvas.toDataURL('image/png');
@@ -468,16 +708,9 @@ export default function AdminPage() {
     setGeneratingZip(true);
     try {
       const { jsPDF } = await import('jspdf');
-      
-      const isSmall = tabName === 'qr_small_stickers';
-      const img = new Image();
-      img.crossOrigin = "anonymous";
-      img.src = isSmall ? '/small_sticker.png' : '/Returnji_new.png';
 
-      await new Promise((resolve, reject) => {
-        img.onload = resolve;
-        img.onerror = () => reject(new Error('Template image not found'));
-      });
+      const isSmall = tabName === 'qr_small_stickers';
+      const img = await loadTemplateImage(isSmall);
 
       const pdf = new jsPDF({
         orientation: 'portrait',
@@ -500,7 +733,7 @@ export default function AdminPage() {
 
       for (let i = 0; i < currentFilteredQrs.length; i++) {
         const qr = currentFilteredQrs[i];
-        
+
         if (i > 0 && i % stickersPerPage === 0) {
           pdf.addPage([12, 18], 'portrait');
         }
@@ -535,26 +768,28 @@ export default function AdminPage() {
         await new Promise((resolve) => {
           qrImg.onload = () => {
             const dpi = isSmall ? canvas.width / 1.0 : canvas.width / 2.0;
-            
-            let qrSize, x, y;
+
+            let qrSizeW, qrSizeH, x, y;
             if (isSmall) {
-              qrSize = 0.59 * dpi;
+              qrSizeW = 0.59 * dpi;
+              qrSizeH = 0.59 * dpi;
               x = 0.21 * dpi;
-              y = 0.27 * dpi;
+              y = 0.24 * dpi;
             } else {
-              qrSize = 0.8 * dpi;
+              qrSizeW = 0.8 * dpi;
+              qrSizeH = 0.8 * dpi;
               x = 0.78 * dpi;
               y = 0.64 * dpi;
             }
 
             ctx.save();
-            ctx.translate(x + qrSize / 2, y + qrSize / 2);
-            ctx.drawImage(qrImg, -qrSize / 2, -qrSize / 2, qrSize, qrSize);
+            ctx.translate(x + qrSizeW / 2, y + qrSizeH / 2);
+            ctx.drawImage(qrImg, -qrSizeW / 2, -qrSizeH / 2, qrSizeW, qrSizeH);
             ctx.restore();
 
             const finalUrl = canvas.toDataURL('image/png');
             pdf.addImage(finalUrl, 'PNG', posX, posY, stickerWidth, stickerHeight);
-            
+
             URL.revokeObjectURL(qrUrl);
             resolve();
           };
@@ -577,7 +812,7 @@ export default function AdminPage() {
       const ExcelJS = await import('exceljs');
       const { saveAs } = await import('file-saver');
       const orderUser = users.find(u => u.id === order.userId);
-      
+
       const response = await fetch('/Returnji_Invoice_Template.xlsx');
       const arrayBuffer = await response.arrayBuffer();
 
@@ -591,7 +826,7 @@ export default function AdminPage() {
       sheet.getCell('B5').value = orderUser?.name || 'Ghost User';
       sheet.getCell('B6').value = orderUser?.phone || 'N/A';
       sheet.getCell('B7').value = orderUser?.email || 'N/A';
-      
+
       const dzName = order.dropzone ? (
         {
           'dz1': 'Tasty Vadapav, Old Food Court',
@@ -636,7 +871,7 @@ export default function AdminPage() {
           sheet.getCell(`C${startRow}`).value = item.quantity;
           sheet.getCell(`D${startRow}`).value = item.price;
           sheet.getCell(`E${startRow}`).value = item.price * item.quantity;
-          
+
           subtotal += item.price * item.quantity;
           startRow++;
         });
@@ -659,7 +894,7 @@ export default function AdminPage() {
       const buffer = await workbook.xlsx.writeBuffer();
       const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
       saveAs(blob, `Returnji-Invoice-${numericId}.xlsx`);
-      
+
       toast.success('Invoice downloaded successfully');
     } catch (err) {
       console.error(err);
@@ -667,18 +902,26 @@ export default function AdminPage() {
     }
   };
 
+  const generateSecureQrId = (type = 'sticker') => {
+    const chars = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+    const array = new Uint8Array(8);
+    crypto.getRandomValues(array);
+    let code = '';
+    for (let i = 0; i < 8; i++) {
+      code += chars[array[i] % chars.length];
+    }
+    const prefix = type === 'keychain' || type === 'ky' ? 'KC' : type === 'small_sticker' || type === 'cs' ? 'CS' : 'ST';
+    return `RJ-${prefix}-${code}`;
+  };
+
   const handleGenerateQrs = async (e) => {
     e.preventDefault();
-    const from = parseInt(generateFrom);
-    const to = parseInt(generateTo);
-    if (isNaN(from) || isNaN(to) || from > to) return toast.error('Invalid range');
-    if (to - from + 1 > 50) return toast.error('Max 50 QRs per generation');
+    const count = parseInt(generateQuantity);
+    if (isNaN(count) || count < 1 || count > 50) return toast.error('Quantity must be between 1 and 50');
     setGeneratingQrs(true);
     try {
-      const prefix = generateType === 'sticker' ? 'st' : generateType === 'keychain' ? 'ky' : 'cs';
-      for (let i = from; i <= to; i++) {
-        const idStr = String(i).padStart(5, '0');
-        const docId = `${prefix}${idStr}`;
+      for (let i = 0; i < count; i++) {
+        const docId = generateSecureQrId(generateType);
         await setDoc(doc(db, 'qrcodes', docId), {
           qrId: docId,
           status: 'unregistered',
@@ -686,10 +929,9 @@ export default function AdminPage() {
           createdAt: serverTimestamp()
         });
       }
-      toast.success(`Generated ${to - from + 1} QRs successfully`);
+      toast.success(`Generated ${count} secure QRs successfully`);
       setGenerateModalOpen(false);
-      setGenerateFrom('');
-      setGenerateTo('');
+      setGenerateQuantity('10');
     } catch (err) {
       console.error(err);
       toast.error('Failed to generate QRs');
@@ -713,10 +955,6 @@ export default function AdminPage() {
     { id: 'dropzones', label: 'Dropzones', icon: MapPin, count: dropzones.length },
     { id: 'generate_qr', label: 'Generate QR', icon: QrCode, count: 0 },
   ];
-
-  const maxStickerId = qrs.filter(q => q.id.startsWith('st')).reduce((max, q) => Math.max(max, parseInt(q.id.replace('st', '')) || 0), 0);
-  const maxKeychainId = qrs.filter(q => q.id.startsWith('ky')).reduce((max, q) => Math.max(max, parseInt(q.id.replace('ky', '')) || 0), 0);
-  const maxSmallStickerId = qrs.filter(q => q.id.startsWith('cs')).reduce((max, q) => Math.max(max, parseInt(q.id.replace('cs', '')) || 0), 0);
 
   return (
     <div className="space-y-6">
@@ -819,108 +1057,193 @@ export default function AdminPage() {
             {/* QR Codes Table */}
             {(tab === 'qr_stickers' || tab === 'qr_keychains' || tab === 'qr_small_stickers') && (() => {
               const filteredQrs = tab === 'qr_stickers' ? qrs.filter(q => q.type === 'sticker' || q.id.startsWith('st')) : tab === 'qr_keychains' ? qrs.filter(q => q.type === 'keychain' || q.id.startsWith('ky')) : qrs.filter(q => q.type === 'small_sticker' || q.id.startsWith('cs'));
-              const perPage = tab === 'qr_small_stickers' ? 150 : 40;
+              const perPage = tab === 'qr_small_stickers' ? 192 : 40;
               const batchCount = Math.ceil(filteredQrs.length / perPage) || 1;
               return (
-              <div className="space-y-4">
-                <div className="flex items-center justify-end gap-3">
-                  <select
-                    value={batchIndex}
-                    onChange={(e) => setBatchIndex(Number(e.target.value))}
-                    className="text-sm font-bold bg-white border border-gray-200 rounded-lg px-3 py-2 text-gray-700 cursor-pointer outline-none focus:ring-2 focus:ring-blue-100"
-                  >
-                    {Array.from({ length: batchCount }).map((_, i) => {
-                      const start = i * perPage + 1;
-                      const end = Math.min((i + 1) * perPage, filteredQrs.length);
-                      return (
-                        <option key={i} value={i}>
-                          Batch {start}-{end}
-                        </option>
-                      );
-                    })}
-                  </select>
-                  <button
-                    onClick={() => {
-                      const startIndex = batchIndex * perPage;
-                      const batchQrs = filteredQrs.slice(startIndex, startIndex + perPage);
-                      downloadBatchPrint(batchQrs, tab);
-                    }}
-                    disabled={generatingZip || filteredQrs.length === 0}
-                    className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-bold text-white hover:bg-blue-800 transition-colors shadow-sm disabled:opacity-50"
-                  >
-                    <Download className={clsx("w-4 h-4", generatingZip && "animate-bounce")} />
-                    <span>{generatingZip ? 'Generating...' : `Batch Print (12x18)`}</span>
-                  </button>
-                  <button
-                    onClick={() => {
-                      downloadAllTagsAsZip(filteredQrs, tab);
-                    }}
-                    disabled={generatingZip || filteredQrs.length === 0}
-                    className="inline-flex items-center gap-2 rounded-lg bg-[#3b5034] px-4 py-2 text-sm font-bold text-white hover:bg-green-800 transition-colors shadow-sm disabled:opacity-50"
-                  >
-                    <Download className={clsx("w-4 h-4", generatingZip && "animate-bounce")} />
-                    <span>{generatingZip ? 'Bundling ZIP...' : `Download All ZIP`}</span>
-                  </button>
-                </div>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-sm">
-                    <thead>
-                      <tr className="bg-gray-50 border-b border-gray-100">
-                        <th className="px-6 py-4 text-left text-xs font-bold text-gray-700 uppercase tracking-widest">Item Info</th>
-                        <th className="px-6 py-4 text-center text-xs font-bold text-gray-700 uppercase tracking-widest">Status</th>
-                        <th className="px-6 py-4 text-center text-xs font-bold text-gray-700 uppercase tracking-widest">Reward</th>
-                        <th className="px-6 py-4 text-right text-xs font-bold text-gray-700 uppercase tracking-widest">Actions</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-gray-100">
-                      {filteredQrs.map(qr => (
-                        <tr key={qr.id} className="hover:bg-gray-50 transition-colors">
-                          <td className="px-5 py-4">
-                            <p className="font-medium text-gray-900">{qr.itemName}</p>
-                            <p className="text-xs text-gray-500 font-medium">{users.find(u => u.id === qr.ownerId)?.name || 'Ghost User'}</p>
-                          </td>
-                          <td className="px-5 py-4 text-center">
-                            <select
-                              value={qr.status}
-                              onChange={(e) => updateQrStatus(qr.id, qr.ownerId, qr.itemName, e.target.value)}
-                              className="text-xs font-bold bg-white border border-gray-200 rounded-lg px-2 py-1.5 text-gray-700 cursor-pointer hover:border-blue-400 transition-colors focus:ring-2 focus:ring-blue-100 outline-none"
-                            >
-                              <option value="created">created</option>
-                              <option value="printed">printed</option>
-                              <option value="active">active</option>
-                              <option value="found">found</option>
-                              <option value="deactivated">deactivated</option>
-                            </select>
-                          </td>
-                          <td className="px-5 py-4 text-center text-yellow-600 font-medium">{qr.reward || 0} 🪙</td>
-                          <td className="px-5 py-4 flex items-center justify-end gap-3">
-
-                            <button
-                              onClick={() => downloadQR(qr.id, qr.itemName)}
-                              className="inline-flex items-center gap-2 rounded-lg bg-gray-100 px-3 py-1.5 text-xs font-medium text-gray-500 hover:bg-gray-200 hover:text-gray-900 transition-colors"
-                              title="Download SVG"
-                            >
-                              <Download className="w-4 h-4" />
-                              <span>SVG</span>
-                            </button>
-                            <button
-                              onClick={() => downloadTag(qr)}
-                              className="inline-flex items-center gap-2 rounded-lg bg-blue-50 px-3 py-1.5 text-xs font-bold text-blue-700 hover:bg-blue-100 transition-colors shadow-sm"
-                              title="Download Templated PNG"
-                            >
-                              <Download className="w-4 h-4" />
-                              <span>PNG Tag</span>
-                            </button>
-                            <div className="hidden">
-                              <QRCodeSVG id={`qr-svg-${qr.id}`} value={`https://returnji-web.vercel.app/scan/${qr.id}`} size={400} level="H" fgColor="#000000" bgColor="#e6decf" />
-                            </div>
-                          </td>
+                <div className="space-y-4">
+                  <div className="flex items-center justify-end gap-3 flex-wrap">
+                    {selectedQrIds.some(id => filteredQrs.some(q => q.id === id)) && (
+                      <button
+                        onClick={() => handleDeleteSelectedQrs(filteredQrs)}
+                        disabled={deletingQrs}
+                        className="inline-flex items-center gap-2 rounded-lg bg-red-600 px-4 py-2 text-sm font-bold text-white hover:bg-red-700 transition-colors shadow-sm disabled:opacity-50"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                        <span>{deletingQrs ? 'Deleting...' : `Delete Selected (${selectedQrIds.filter(id => filteredQrs.some(q => q.id === id)).length})`}</span>
+                      </button>
+                    )}
+                    <select
+                      value={batchIndex}
+                      onChange={(e) => setBatchIndex(Number(e.target.value))}
+                      className="text-sm font-bold bg-white border border-gray-200 rounded-lg px-3 py-2 text-gray-700 cursor-pointer outline-none focus:ring-2 focus:ring-blue-100"
+                    >
+                      {Array.from({ length: batchCount }).map((_, i) => {
+                        const start = i * perPage + 1;
+                        const end = Math.min((i + 1) * perPage, filteredQrs.length);
+                        return (
+                          <option key={i} value={i}>
+                            Batch {start}-{end}
+                          </option>
+                        );
+                      })}
+                    </select>
+                    <button
+                      onClick={() => {
+                        const startIndex = batchIndex * perPage;
+                        const batchQrs = filteredQrs.slice(startIndex, startIndex + perPage);
+                        previewBatchPrint(batchQrs, tab);
+                      }}
+                      disabled={generatingPreview || filteredQrs.length === 0}
+                      className="inline-flex items-center gap-2 rounded-lg bg-indigo-50 border border-indigo-200 px-4 py-2 text-sm font-bold text-indigo-700 hover:bg-indigo-100 transition-colors shadow-sm disabled:opacity-50"
+                    >
+                      <Eye className="w-4 h-4" />
+                      <span>{generatingPreview ? 'Loading...' : 'Preview Sheet'}</span>
+                    </button>
+                    <button
+                      onClick={() => {
+                        const startIndex = batchIndex * perPage;
+                        const batchQrs = filteredQrs.slice(startIndex, startIndex + perPage);
+                        downloadBatchPrint(batchQrs, tab);
+                      }}
+                      disabled={generatingZip || filteredQrs.length === 0}
+                      className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-bold text-white hover:bg-blue-800 transition-colors shadow-sm disabled:opacity-50"
+                    >
+                      <Download className={clsx("w-4 h-4", generatingZip && "animate-bounce")} />
+                      <span>{generatingZip ? 'Generating...' : `Batch Print (12x18)`}</span>
+                    </button>
+                    <button
+                      onClick={() => {
+                        downloadAllTagsAsZip(filteredQrs, tab);
+                      }}
+                      disabled={generatingZip || filteredQrs.length === 0}
+                      className="inline-flex items-center gap-2 rounded-lg bg-[#3b5034] px-4 py-2 text-sm font-bold text-white hover:bg-green-800 transition-colors shadow-sm disabled:opacity-50"
+                    >
+                      <Download className={clsx("w-4 h-4", generatingZip && "animate-bounce")} />
+                      <span>{generatingZip ? 'Bundling ZIP...' : `Download All ZIP`}</span>
+                    </button>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-sm">
+                      <thead>
+                        <tr className="bg-gray-50 border-b border-gray-100">
+                          <th className="px-4 py-4 text-center w-10">
+                            <input
+                              type="checkbox"
+                              checked={filteredQrs.length > 0 && filteredQrs.every(q => selectedQrIds.includes(q.id))}
+                              onChange={(e) => {
+                                if (e.target.checked) {
+                                  setSelectedQrIds(prev => Array.from(new Set([...prev, ...filteredQrs.map(q => q.id)])));
+                                } else {
+                                  const filteredSet = new Set(filteredQrs.map(q => q.id));
+                                  setSelectedQrIds(prev => prev.filter(id => !filteredSet.has(id)));
+                                }
+                              }}
+                              className="w-4 h-4 rounded text-blue-600 focus:ring-blue-500 cursor-pointer"
+                            />
+                          </th>
+                          <th className="px-6 py-4 text-left text-xs font-bold text-gray-700 uppercase tracking-widest">QR Code ID</th>
+                          <th className="px-6 py-4 text-left text-xs font-bold text-gray-700 uppercase tracking-widest">Item Info</th>
+                          <th className="px-6 py-4 text-center text-xs font-bold text-gray-700 uppercase tracking-widest">Status</th>
+                          <th className="px-6 py-4 text-center text-xs font-bold text-gray-700 uppercase tracking-widest">Reward</th>
+                          <th className="px-6 py-4 text-right text-xs font-bold text-gray-700 uppercase tracking-widest">Actions</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                      </thead>
+                      <tbody className="divide-y divide-gray-100">
+                        {filteredQrs.map(qr => (
+                          <tr key={qr.id} className="hover:bg-gray-50 transition-colors">
+                            <td className="px-4 py-4 text-center">
+                              <input
+                                type="checkbox"
+                                checked={selectedQrIds.includes(qr.id)}
+                                onChange={(e) => {
+                                  if (e.target.checked) {
+                                    setSelectedQrIds(prev => [...prev, qr.id]);
+                                  } else {
+                                    setSelectedQrIds(prev => prev.filter(id => id !== qr.id));
+                                  }
+                                }}
+                                className="w-4 h-4 rounded text-blue-600 focus:ring-blue-500 cursor-pointer"
+                              />
+                            </td>
+                            <td className="px-6 py-4">
+                              <span className="font-mono text-xs font-bold bg-gray-100 text-gray-800 px-2 py-1 rounded-md border border-gray-200">{qr.id}</span>
+                            </td>
+                            <td className="px-5 py-4">
+                              <p className="font-semibold text-gray-900">{qr.itemName || 'Unregistered Tag'}</p>
+                              {(() => {
+                                const owner = users.find(u => u.id === qr.ownerId);
+                                const ownerName = qr.ownerName || owner?.name || owner?.displayName || (qr.ownerId ? 'Unknown User' : 'Unassigned / Unregistered');
+                                return (
+                                  <p className="text-xs text-gray-500 font-medium flex items-center gap-1 mt-0.5">
+                                    <span className="text-gray-400">Owner:</span>
+                                    <span className={clsx("font-semibold", ownerName.includes('Unassigned') ? "text-gray-400 italic" : "text-blue-600")}>
+                                      {ownerName}
+                                    </span>
+                                  </p>
+                                );
+                              })()}
+                            </td>
+                            <td className="px-5 py-4 text-center">
+                              <select
+                                value={qr.status}
+                                onChange={(e) => updateQrStatus(qr.id, qr.ownerId, qr.itemName, e.target.value)}
+                                className="text-xs font-bold bg-white border border-gray-200 rounded-lg px-2 py-1.5 text-gray-700 cursor-pointer hover:border-blue-400 transition-colors focus:ring-2 focus:ring-blue-100 outline-none"
+                              >
+                                <option value="unregistered">unregistered</option>
+                                <option value="created">created</option>
+                                <option value="printed">printed</option>
+                                <option value="active">active</option>
+                                <option value="found">found</option>
+                                <option value="deactivated">deactivated</option>
+                              </select>
+                            </td>
+                            <td className="px-5 py-4 text-center text-yellow-600 font-medium">{qr.reward || 0} 🪙</td>
+                            <td className="px-5 py-4 flex items-center justify-end gap-2">
+
+                              <button
+                                onClick={() => previewSingleTag(qr)}
+                                disabled={generatingPreview}
+                                className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-50 px-2.5 py-1.5 text-xs font-bold text-indigo-700 hover:bg-indigo-100 transition-colors shadow-sm disabled:opacity-50"
+                                title="Preview Tag PNG"
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                                <span>Preview</span>
+                              </button>
+                              <button
+                                onClick={() => downloadQR(qr.id, qr.itemName)}
+                                className="inline-flex items-center gap-1.5 rounded-lg bg-gray-100 px-2.5 py-1.5 text-xs font-medium text-gray-600 hover:bg-gray-200 transition-colors"
+                                title="Download SVG"
+                              >
+                                <Download className="w-3.5 h-3.5" />
+                                <span>SVG</span>
+                              </button>
+                              <button
+                                onClick={() => downloadTag(qr)}
+                                className="inline-flex items-center gap-1.5 rounded-lg bg-blue-50 px-2.5 py-1.5 text-xs font-bold text-blue-700 hover:bg-blue-100 transition-colors shadow-sm"
+                                title="Download Templated PNG"
+                              >
+                                <Download className="w-3.5 h-3.5" />
+                                <span>PNG Tag</span>
+                              </button>
+                              <button
+                                onClick={() => handleDeleteQr(qr.id)}
+                                disabled={deletingQrs}
+                                className="inline-flex items-center gap-1.5 rounded-lg bg-red-50 px-2.5 py-1.5 text-xs font-bold text-red-600 hover:bg-red-100 transition-colors shadow-sm disabled:opacity-50"
+                                title="Delete QR Code"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                <span>Delete</span>
+                              </button>
+                              <div className="hidden">
+                                <QRCodeSVG id={`qr-svg-${qr.id}`} value={`https://returnji.com/scan/${qr.id}`} size={400} level="H" fgColor="#000000" bgColor="#e6decf" />
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
-              </div>
               );
             })()}
 
@@ -1169,7 +1492,7 @@ export default function AdminPage() {
                     </div>
                     <h3 className="text-xl font-bold text-gray-900 mb-2">Stickers</h3>
                     <p className="text-sm text-gray-500 mb-6">
-                      {maxStickerId > 0 ? `Highest generated: st${String(maxStickerId).padStart(5, '0')}` : 'No qr generated yet'}
+                      Total generated: {qrs.filter(q => q.type === 'sticker' || q.id.startsWith('st')).length} stickers
                     </p>
                     <button
                       onClick={() => { setGenerateType('sticker'); setGenerateModalOpen(true); }}
@@ -1186,7 +1509,7 @@ export default function AdminPage() {
                     </div>
                     <h3 className="text-xl font-bold text-gray-900 mb-2">Keychains</h3>
                     <p className="text-sm text-gray-500 mb-6">
-                      {maxKeychainId > 0 ? `Highest generated: ky${String(maxKeychainId).padStart(5, '0')}` : 'No qr generated yet'}
+                      Total generated: {qrs.filter(q => q.type === 'keychain' || q.id.startsWith('ky')).length} keychains
                     </p>
                     <button
                       onClick={() => { setGenerateType('keychain'); setGenerateModalOpen(true); }}
@@ -1203,7 +1526,7 @@ export default function AdminPage() {
                     </div>
                     <h3 className="text-xl font-bold text-gray-900 mb-2">Small Stickers</h3>
                     <p className="text-sm text-gray-500 mb-6">
-                      {maxSmallStickerId > 0 ? `Highest generated: cs${String(maxSmallStickerId).padStart(5, '0')}` : 'No qr generated yet'}
+                      Total generated: {qrs.filter(q => q.type === 'small_sticker' || q.id.startsWith('cs')).length} small stickers
                     </p>
                     <button
                       onClick={() => { setGenerateType('small_sticker'); setGenerateModalOpen(true); }}
@@ -1222,38 +1545,25 @@ export default function AdminPage() {
                         <Trash2 className="w-5 h-5 opacity-0" /> {/* Spacer basically, we can use X icon but we didn't import it */}
                         <span className="text-xl leading-none">&times;</span>
                       </button>
-                      <h3 className="text-xl font-bold text-gray-900 mb-1 capitalize">Generate {generateType}s</h3>
-                      <p className="text-xs text-gray-500 mb-6">Enter sequence range (max 50 at a time).</p>
+                      <h3 className="text-xl font-bold text-gray-900 mb-1 capitalize">Generate {generateType.replace('_', ' ')}s</h3>
+                      <p className="text-xs text-gray-500 mb-6">Enter quantity of secure unique QRs to generate (max 50 at a time).</p>
 
                       <form onSubmit={handleGenerateQrs} className="space-y-4">
-                        <div className="grid grid-cols-2 gap-4">
-                          <div>
-                            <label className="block text-[10px] font-bold text-gray-500 uppercase tracking-wider mb-1">From Number</label>
-                            <input
-                              type="number"
-                              required
-                              min="1"
-                              value={generateFrom}
-                              onChange={e => setGenerateFrom(e.target.value)}
-                              className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
-                              placeholder="e.g. 1"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-[10px] font-bold text-gray-500 uppercase tracking-wider mb-1">To Number</label>
-                            <input
-                              type="number"
-                              required
-                              min="1"
-                              value={generateTo}
-                              onChange={e => setGenerateTo(e.target.value)}
-                              className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
-                              placeholder="e.g. 50"
-                            />
-                          </div>
+                        <div>
+                          <label className="block text-[10px] font-bold text-gray-500 uppercase tracking-wider mb-1">Quantity</label>
+                          <input
+                            type="number"
+                            required
+                            min="1"
+                            max="50"
+                            value={generateQuantity}
+                            onChange={e => setGenerateQuantity(e.target.value)}
+                            className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                            placeholder="e.g. 10"
+                          />
                         </div>
                         <p className="text-[10px] text-gray-400 font-medium">
-                          Will generate IDs: {generateType === 'sticker' ? 'st' : generateType === 'keychain' ? 'ky' : 'cs'}{String(generateFrom || '1').padStart(5, '0')} to {generateType === 'sticker' ? 'st' : generateType === 'keychain' ? 'ky' : 'cs'}{String(generateTo || '50').padStart(5, '0')}
+                          Generates cryptographically unique & non-predictable IDs (e.g. RJ-7K9W2M4P8X) on domain returnji.com
                         </p>
                         <button
                           type="submit"
@@ -1271,6 +1581,54 @@ export default function AdminPage() {
           </>
         )}
       </div>
+
+      {/* Interactive Preview Modal Overlay */}
+      {previewModal?.isOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-gray-900/60 backdrop-blur-md p-4 sm:p-6 animate-fade-in">
+          <div className="bg-white rounded-3xl p-6 sm:p-8 max-w-4xl w-full shadow-2xl relative max-h-[95vh] flex flex-col">
+            <button
+              onClick={() => setPreviewModal(null)}
+              className="absolute top-5 right-5 p-2 text-gray-400 hover:text-gray-900 rounded-full hover:bg-gray-100 transition-colors z-10"
+            >
+              <X className="w-5 h-5" />
+            </button>
+
+            <div className="mb-3 pr-10">
+              <h3 className="text-xl font-bold text-gray-900">{previewModal.title}</h3>
+              {previewModal.subtitle && (
+                <p className="text-xs text-gray-500 font-medium mt-0.5">{previewModal.subtitle}</p>
+              )}
+            </div>
+
+            <div className="flex-1 min-h-0 bg-gray-100/80 rounded-2xl p-2 sm:p-4 flex items-center justify-center border border-gray-200 overflow-hidden">
+              <img
+                src={previewModal.imageUrl}
+                alt="Tag Preview"
+                className="max-w-full max-h-full object-contain rounded-lg shadow-md border border-gray-200"
+              />
+            </div>
+
+            <div className="mt-6 flex items-center justify-end gap-3">
+              <button
+                onClick={() => setPreviewModal(null)}
+                className="px-5 py-2.5 bg-gray-100 text-gray-700 font-bold text-sm rounded-xl hover:bg-gray-200 transition-colors"
+              >
+                Close
+              </button>
+              <button
+                onClick={() => {
+                  previewModal.onDownload();
+                  setPreviewModal(null);
+                }}
+                className="px-6 py-2.5 bg-[#3b5034] text-white font-bold text-sm rounded-xl hover:bg-green-800 transition-colors shadow-md inline-flex items-center gap-2"
+              >
+                <Download className="w-4 h-4" />
+                <span>Download Now</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

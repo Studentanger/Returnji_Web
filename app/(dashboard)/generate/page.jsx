@@ -37,6 +37,7 @@ function GenerateQRForm() {
         }
         await updateDoc(docRef, {
           ownerId: user.uid,
+          ownerName: user.displayName || userData?.name || user.email || 'Registered User',
           itemName: formData.itemName || 'Unnamed Asset',
           category: formData.category,
           description: formData.description,
@@ -47,6 +48,7 @@ function GenerateQRForm() {
       } else {
         await addDoc(collection(db, 'qrcodes'), {
           ownerId: user.uid,
+          ownerName: user.displayName || userData?.name || user.email || 'Registered User',
           itemName: formData.itemName || 'Unnamed Asset',
           category: formData.category,
           description: formData.description,

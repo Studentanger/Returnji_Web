@@ -101,7 +101,11 @@ export default function CheckoutPage() {
       router.push('/dashboard');
     } catch (err) {
       console.error(err);
-      toast.error('Payment processing failed. Try again.');
+      if (err.code === 'permission-denied' || err.message?.includes('permissions')) {
+        toast.error('Firestore permission denied. Please update security rules in Firebase Console.');
+      } else {
+        toast.error('Order creation failed. Please try again.');
+      }
     } finally {
       setOrdering(false);
     }

@@ -83,10 +83,10 @@ export default function DashboardPage() {
     if (userData?.role === 'admin') {
       unsubOrders = onSnapshot(query(collection(db, 'orders'), orderBy('createdAt', 'desc')), (snap) => {
         setOrders(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-      });
+      }, (err) => console.error('Dashboard admin orders snapshot error:', err));
       unsubUsers = onSnapshot(collection(db, 'users'), (snap) => {
         setAllUsers(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-      });
+      }, (err) => console.error('Dashboard admin users snapshot error:', err));
     }
 
     return () => {
