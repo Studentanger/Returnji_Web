@@ -716,7 +716,7 @@ export default function AdminPage() {
               qrSizeH = 0.59 * dpi;
               x = 0.21 * dpi;
               y = 0.24 * dpi;
-            } else if (isCustom) {
+            } else if (qr.type === 'custom_sticker') {
               qrSizeW = 0.81 * dpi;
               qrSizeH = 0.83 * dpi;
               x = 0.15 * dpi;
@@ -828,7 +828,7 @@ export default function AdminPage() {
               qrSizeH = 0.59 * dpi;
               x = 0.21 * dpi;
               y = 0.24 * dpi;
-            } else if (isCustom) {
+            } else if (qr.type === 'custom_sticker') {
               qrSizeW = 0.81 * dpi;
               qrSizeH = 0.83 * dpi;
               x = 0.15 * dpi;
