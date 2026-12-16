@@ -57,16 +57,27 @@ export default function AdminPage() {
 
   // QR Generation State
   const [generateModalOpen, setGenerateModalOpen] = useState(false);
-  const [generateType, setGenerateType] = useState('sticker'); // 'sticker', 'keychain', 'small_sticker'
+  const [generateType, setGenerateType] = useState('sticker'); // 'sticker', 'keychain', 'small_sticker', 'custom_sticker'
   const [generateQuantity, setGenerateQuantity] = useState('10');
+  const [customTemplate, setCustomTemplate] = useState('/21.png');
+  const [customTemplateFilter, setCustomTemplateFilter] = useState('all');
   const [generatingQrs, setGeneratingQrs] = useState(false);
   const [generatingZip, setGeneratingZip] = useState(false);
   const [batchIndex, setBatchIndex] = useState(0);
 
-  const loadTemplateImage = (isSmall) => {
-    const sources = isSmall
-      ? ['/small_sticker_new.png', '/small_sticker.png', '/small_sticker1.png', '/small_sticker (8).png', '/small_stickerh.png', '/small_sticker2.png', '/Returnji_new.png', '/template.png']
-      : ['/Returnji_new.png', '/template.png', '/sticker_new.png'];
+  const CUSTOM_STICKER_TEMPLATES = [
+    { id: '/21.png', label: 'Design 21' },
+    { id: '/22.png', label: 'Design 22' },
+    { id: '/23.png', label: 'Design 23' },
+    { id: '/24.png', label: 'Design 24' },
+  ];
+
+  const loadTemplateImage = (isSmall, customSrc = null) => {
+    const sources = customSrc
+      ? [customSrc]
+      : isSmall
+        ? ['/small_sticker_new.png', '/small_sticker.png', '/small_sticker1.png', '/small_sticker (8).png', '/small_stickerh.png', '/small_sticker2.png', '/Returnji_new.png', '/template.png']
+        : ['/Returnji_new.png', '/template.png', '/sticker_new.png'];
 
     return new Promise((resolve, reject) => {
       let index = 0;
@@ -139,7 +150,8 @@ export default function AdminPage() {
       const qrUrl = URL.createObjectURL(qrBlob);
 
       const isSmall = qr.type === 'small_sticker' || qr.id.startsWith('cs');
-      const img = await loadTemplateImage(isSmall);
+      const customSrc = qr.type === 'custom_sticker' ? (qr.template || '/21.png') : null;
+      const img = await loadTemplateImage(isSmall, customSrc);
 
       const canvas = document.createElement('canvas');
       canvas.width = img.width;
@@ -160,6 +172,11 @@ export default function AdminPage() {
         qrSizeH = 0.59 * dpi;
         x = 0.21 * dpi;
         y = 0.24 * dpi;
+      } else if (qr.type === 'custom_sticker') {
+        qrSizeW = 0.81 * dpi;
+        qrSizeH = 0.83 * dpi;
+        x = 0.15 * dpi;
+        y = 0.64 * dpi;
       } else {
         qrSizeW = 0.8 * dpi;
         qrSizeH = 0.8 * dpi;
@@ -194,7 +211,16 @@ export default function AdminPage() {
     setGeneratingPreview(true);
     try {
       const isSmall = tabName === 'qr_small_stickers';
-      const templateImg = await loadTemplateImage(isSmall);
+      const isCustom = tabName === 'qr_custom_stickers';
+      const templateCache = {};
+      const getTemplate = async (qr) => {
+        const customSrc = isCustom ? (qr.template || '/21.png') : null;
+        const cacheKey = customSrc || (isSmall ? 'small' : 'normal');
+        if (!templateCache[cacheKey]) {
+          templateCache[cacheKey] = await loadTemplateImage(isSmall, customSrc);
+        }
+        return templateCache[cacheKey];
+      };
 
       // Create 12x18 inch high-res canvas (1200x1800 px)
       const sheetCanvas = document.createElement('canvas');
@@ -231,6 +257,7 @@ export default function AdminPage() {
         const w = stickerWidth * pxPerInch;
         const h = stickerHeight * pxPerInch;
 
+        const templateImg = await getTemplate(qr);
         // Render single sticker tag onto mini canvas
         const tagCanvas = document.createElement('canvas');
         tagCanvas.width = templateImg.width;
@@ -258,6 +285,11 @@ export default function AdminPage() {
             qrSizeH = 0.59 * dpi;
             x = 0.21 * dpi;
             y = 0.24 * dpi;
+          } else if (isCustom) {
+            qrSizeW = 0.81 * dpi;
+            qrSizeH = 0.83 * dpi;
+            x = 0.15 * dpi;
+            y = 0.64 * dpi;
           } else {
             qrSizeW = 0.8 * dpi;
             qrSizeH = 0.8 * dpi;
@@ -574,9 +606,10 @@ export default function AdminPage() {
     const ctx = canvas.getContext('2d');
 
     const isSmall = qr.type === 'small_sticker' || qr.id.startsWith('cs');
+    const customSrc = qr.type === 'custom_sticker' ? (qr.template || '/21.png') : null;
     let img;
     try {
-      img = await loadTemplateImage(isSmall);
+      img = await loadTemplateImage(isSmall, customSrc);
     } catch (e) {
       return toast.error('Template image not found');
     }
@@ -597,6 +630,11 @@ export default function AdminPage() {
         qrSizeH = 0.59 * dpi;
         x = 0.21 * dpi;
         y = 0.24 * dpi;
+      } else if (qr.type === 'custom_sticker') {
+        qrSizeW = 0.81 * dpi;
+        qrSizeH = 0.83 * dpi;
+        x = 0.15 * dpi;
+        y = 0.64 * dpi;
       } else {
         qrSizeW = 0.8 * dpi;
         qrSizeH = 0.8 * dpi;
@@ -635,9 +673,19 @@ export default function AdminPage() {
       const zip = new JSZip();
 
       const isSmall = tabName === 'qr_small_stickers';
-      const img = await loadTemplateImage(isSmall);
+      const isCustom = tabName === 'qr_custom_stickers';
+      const templateCache = {};
+      const getTemplate = async (qr) => {
+        const customSrc = isCustom ? (qr.template || '/21.png') : null;
+        const cacheKey = customSrc || (isSmall ? 'small' : 'normal');
+        if (!templateCache[cacheKey]) {
+          templateCache[cacheKey] = await loadTemplateImage(isSmall, customSrc);
+        }
+        return templateCache[cacheKey];
+      };
 
       for (const qr of currentFilteredQrs) {
+        const img = await getTemplate(qr);
         const svg = document.getElementById(`qr-svg-${qr.id}`);
         if (!svg) continue;
 
@@ -668,6 +716,11 @@ export default function AdminPage() {
               qrSizeH = 0.59 * dpi;
               x = 0.21 * dpi;
               y = 0.24 * dpi;
+            } else if (isCustom) {
+              qrSizeW = 0.81 * dpi;
+              qrSizeH = 0.83 * dpi;
+              x = 0.15 * dpi;
+              y = 0.64 * dpi;
             } else {
               qrSizeW = 0.8 * dpi;
               qrSizeH = 0.8 * dpi;
@@ -775,6 +828,11 @@ export default function AdminPage() {
               qrSizeH = 0.59 * dpi;
               x = 0.21 * dpi;
               y = 0.24 * dpi;
+            } else if (isCustom) {
+              qrSizeW = 0.81 * dpi;
+              qrSizeH = 0.83 * dpi;
+              x = 0.15 * dpi;
+              y = 0.64 * dpi;
             } else {
               qrSizeW = 0.8 * dpi;
               qrSizeH = 0.8 * dpi;
@@ -910,7 +968,7 @@ export default function AdminPage() {
     for (let i = 0; i < 8; i++) {
       code += chars[array[i] % chars.length];
     }
-    const prefix = type === 'keychain' || type === 'ky' ? 'KC' : type === 'small_sticker' || type === 'cs' ? 'CS' : 'ST';
+    const prefix = type === 'keychain' || type === 'ky' ? 'KC' : type === 'small_sticker' || type === 'cs' ? 'CS' : type === 'custom_sticker' || type === 'cu' ? 'CU' : 'ST';
     return `RJ-${prefix}-${code}`;
   };
 
@@ -926,6 +984,7 @@ export default function AdminPage() {
           qrId: docId,
           status: 'unregistered',
           type: generateType,
+          ...(generateType === 'custom_sticker' ? { template: customTemplate } : {}),
           createdAt: serverTimestamp()
         });
       }
@@ -950,6 +1009,7 @@ export default function AdminPage() {
     { id: 'qr_stickers', label: 'Stickers', icon: QrCode, count: qrs.filter(q => q.type === 'sticker' || q.id.startsWith('st')).length },
     { id: 'qr_keychains', label: 'Keychains', icon: QrCode, count: qrs.filter(q => q.type === 'keychain' || q.id.startsWith('ky')).length },
     { id: 'qr_small_stickers', label: 'Small Stickers', icon: QrCode, count: qrs.filter(q => q.type === 'small_sticker' || q.id.startsWith('cs')).length },
+    { id: 'qr_custom_stickers', label: 'Custom Stickers', icon: QrCode, count: qrs.filter(q => q.type === 'custom_sticker' || q.id.startsWith('cu') || q.id.startsWith('RJ-CU-')).length },
     { id: 'orders', label: 'Pre-Orders', icon: ShoppingBag, count: orders.length },
     { id: 'dropsubmissions', label: 'Drop Items', icon: PackageCheck, count: submissions.filter(s => s.status === 'pending').length },
     { id: 'dropzones', label: 'Dropzones', icon: MapPin, count: dropzones.length },
@@ -1055,13 +1115,34 @@ export default function AdminPage() {
             )}
 
             {/* QR Codes Table */}
-            {(tab === 'qr_stickers' || tab === 'qr_keychains' || tab === 'qr_small_stickers') && (() => {
-              const filteredQrs = tab === 'qr_stickers' ? qrs.filter(q => q.type === 'sticker' || q.id.startsWith('st')) : tab === 'qr_keychains' ? qrs.filter(q => q.type === 'keychain' || q.id.startsWith('ky')) : qrs.filter(q => q.type === 'small_sticker' || q.id.startsWith('cs'));
+            {(tab === 'qr_stickers' || tab === 'qr_keychains' || tab === 'qr_small_stickers' || tab === 'qr_custom_stickers') && (() => {
+              const baseFilteredQrs = tab === 'qr_stickers'
+                ? qrs.filter(q => q.type === 'sticker' || q.id.startsWith('st'))
+                : tab === 'qr_keychains'
+                  ? qrs.filter(q => q.type === 'keychain' || q.id.startsWith('ky'))
+                  : tab === 'qr_custom_stickers'
+                    ? qrs.filter(q => q.type === 'custom_sticker' || q.id.startsWith('cu') || q.id.startsWith('RJ-CU-'))
+                    : qrs.filter(q => q.type === 'small_sticker' || q.id.startsWith('cs'));
+              const filteredQrs = tab === 'qr_custom_stickers' && customTemplateFilter !== 'all'
+                ? baseFilteredQrs.filter(q => (q.template || '/21.png') === customTemplateFilter)
+                : baseFilteredQrs;
               const perPage = tab === 'qr_small_stickers' ? 192 : 40;
               const batchCount = Math.ceil(filteredQrs.length / perPage) || 1;
               return (
                 <div className="space-y-4">
                   <div className="flex items-center justify-end gap-3 flex-wrap">
+                    {tab === 'qr_custom_stickers' && (
+                      <select
+                        value={customTemplateFilter}
+                        onChange={(e) => { setCustomTemplateFilter(e.target.value); setBatchIndex(0); }}
+                        className="text-sm font-bold bg-white border border-gray-200 rounded-lg px-3 py-2 text-gray-700 cursor-pointer outline-none focus:ring-2 focus:ring-amber-100"
+                      >
+                        <option value="all">All Designs (21-24)</option>
+                        {CUSTOM_STICKER_TEMPLATES.map(t => (
+                          <option key={t.id} value={t.id}>{t.label} ({t.id.replace('/', '')})</option>
+                        ))}
+                      </select>
+                    )}
                     {selectedQrIds.some(id => filteredQrs.some(q => q.id === id)) && (
                       <button
                         onClick={() => handleDeleteSelectedQrs(filteredQrs)}
@@ -1484,7 +1565,7 @@ export default function AdminPage() {
             {/* Generate QR Table */}
             {tab === 'generate_qr' && (
               <div className="p-6 space-y-6">
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
                   {/* Stickers Section */}
                   <div className="glass p-6 bg-white/50 border border-gray-100 flex flex-col items-center justify-center text-center">
                     <div className="w-16 h-16 rounded-2xl bg-blue-50 flex items-center justify-center mb-4 shadow-sm border border-blue-100">
@@ -1535,6 +1616,23 @@ export default function AdminPage() {
                       Generate Small Stickers
                     </button>
                   </div>
+
+                  {/* Custom Stickers Section */}
+                  <div className="glass p-6 bg-white/50 border border-gray-100 flex flex-col items-center justify-center text-center">
+                    <div className="w-16 h-16 rounded-2xl bg-amber-50 flex items-center justify-center mb-4 shadow-sm border border-amber-100">
+                      <QrCode className="w-8 h-8 text-amber-600" />
+                    </div>
+                    <h3 className="text-xl font-bold text-gray-900 mb-2">Custom Stickers</h3>
+                    <p className="text-sm text-gray-500 mb-6">
+                      Total generated: {qrs.filter(q => q.type === 'custom_sticker' || q.id.startsWith('cu') || q.id.startsWith('RJ-CU-')).length} custom stickers
+                    </p>
+                    <button
+                      onClick={() => { setGenerateType('custom_sticker'); setGenerateModalOpen(true); }}
+                      className="px-6 py-2.5 bg-amber-600 text-white text-sm font-bold rounded-xl hover:bg-amber-700 transition-colors shadow-lg shadow-amber-600/30"
+                    >
+                      Generate Custom Stickers
+                    </button>
+                  </div>
                 </div>
 
                 {/* Generate Modal Overlay */}
@@ -1549,6 +1647,28 @@ export default function AdminPage() {
                       <p className="text-xs text-gray-500 mb-6">Enter quantity of secure unique QRs to generate (max 50 at a time).</p>
 
                       <form onSubmit={handleGenerateQrs} className="space-y-4">
+                        {generateType === 'custom_sticker' && (
+                          <div>
+                            <label className="block text-[10px] font-bold text-gray-500 uppercase tracking-wider mb-2">Select Sticker Design</label>
+                            <div className="grid grid-cols-4 gap-2">
+                              {CUSTOM_STICKER_TEMPLATES.map(tpl => (
+                                <button
+                                  key={tpl.id}
+                                  type="button"
+                                  onClick={() => setCustomTemplate(tpl.id)}
+                                  className={`p-1.5 rounded-xl border-2 transition-all flex flex-col items-center gap-1 ${
+                                    customTemplate === tpl.id
+                                      ? 'border-amber-600 bg-amber-50 shadow-sm'
+                                      : 'border-gray-200 bg-gray-50 hover:border-gray-300'
+                                  }`}
+                                >
+                                  <img src={tpl.id} alt={tpl.label} className="w-12 h-12 object-contain rounded" />
+                                  <span className="text-[10px] font-bold text-gray-700">{tpl.label}</span>
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
                         <div>
                           <label className="block text-[10px] font-bold text-gray-500 uppercase tracking-wider mb-1">Quantity</label>
                           <input
