@@ -763,7 +763,16 @@ export default function AdminPage() {
       const { jsPDF } = await import('jspdf');
 
       const isSmall = tabName === 'qr_small_stickers';
-      const img = await loadTemplateImage(isSmall);
+      const isCustom = tabName === 'qr_custom_stickers';
+      const templateCache = {};
+      const getTemplate = async (qr) => {
+        const customSrc = isCustom ? (qr.template || '/21.png') : null;
+        const cacheKey = customSrc || (isSmall ? 'small' : 'normal');
+        if (!templateCache[cacheKey]) {
+          templateCache[cacheKey] = await loadTemplateImage(isSmall, customSrc);
+        }
+        return templateCache[cacheKey];
+      };
 
       const pdf = new jsPDF({
         orientation: 'portrait',
@@ -786,6 +795,7 @@ export default function AdminPage() {
 
       for (let i = 0; i < currentFilteredQrs.length; i++) {
         const qr = currentFilteredQrs[i];
+        const img = await getTemplate(qr);
 
         if (i > 0 && i % stickersPerPage === 0) {
           pdf.addPage([12, 18], 'portrait');
